@@ -464,6 +464,7 @@ def configure_hermetic_environment() -> None:
         'LANGCHAIN_API_KEY',
         'HUME_API_KEY',
         'HUME_CALLBACK_URL',
+        'HUME_CALLBACK_SECRET',
     ):
         os.environ.pop(secret_var, None)
 

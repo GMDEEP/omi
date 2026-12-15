@@ -1,10 +1,15 @@
+import hmac
 import os
 from typing import Any, Dict, List, Optional, Tuple, cast
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Query parameter carrying the HUME_CALLBACK_SECRET on the callback URL we hand to Hume.
+CALLBACK_TOKEN_PARAM = 'token'
 
 
 class HumePredictionEmotionResponseModel:
@@ -166,9 +171,28 @@ class HumeClient:
         self,
         api_key: Optional[str],
         callback_url: Optional[str],
+        callback_secret: Optional[str] = None,
     ) -> None:
         self.api_key = api_key
         self.callback_url = callback_url
+        self.callback_secret = (callback_secret or '').strip() or None
+
+    def signed_callback_url(self) -> Optional[str]:
+        """Callback URL with the shared secret appended as ?token=, so the webhook can reject forged calls."""
+        if not self.callback_url or not self.callback_secret:
+            return self.callback_url
+        parts = urlsplit(self.callback_url)
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != CALLBACK_TOKEN_PARAM]
+        query.append((CALLBACK_TOKEN_PARAM, self.callback_secret))
+        return urlunsplit(parts._replace(query=urlencode(query)))
+
+    def is_callback_configured(self) -> bool:
+        return self.callback_secret is not None
+
+    def verify_callback_token(self, token: Optional[str]) -> bool:
+        if self.callback_secret is None or not token:
+            return False
+        return hmac.compare_digest(token.encode('utf-8'), self.callback_secret.encode('utf-8'))
 
     def request_user_expression_mersurement(self, urls: List[str]) -> Dict[str, Any]:
         err: Optional[Dict[str, Any]] = None
@@ -178,7 +202,7 @@ class HumeClient:
         data = {
             "models": {"prosody": {"granularity": "utterance"}},
             "urls": urls,
-            "callback_url": self.callback_url,
+            "callback_url": self.signed_callback_url(),
         }
         try:
             resp = httpx.post(
@@ -229,6 +253,7 @@ class HumeClient:
 hume_client = HumeClient(
     api_key=os.getenv('HUME_API_KEY'),
     callback_url=os.getenv('HUME_CALLBACK_URL'),
+    callback_secret=os.getenv('HUME_CALLBACK_SECRET'),
 )
 
 
